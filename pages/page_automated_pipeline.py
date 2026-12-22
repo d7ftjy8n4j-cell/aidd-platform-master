@@ -9,6 +9,7 @@ import pandas as pd
 import time
 from datetime import datetime
 
+from utils.batch_state import IMPORTED_MODE, clear_pipeline_results
 from utils.pipeline import Pipeline, SingleMoleculeResult
 from utils.prediction_status import render_prediction_status_bar
 from components.knime_export import knime_export_section
@@ -19,6 +20,10 @@ from input_validation import read_csv_upload
 def _get_pipeline() -> Pipeline:
     """缓存 Pipeline 实例，避免重复初始化各组件"""
     return Pipeline()
+
+
+def _switch_to_imported():
+    st.session_state.pipeline_input_mode = IMPORTED_MODE
 
 
 def page_automated_pipeline():
@@ -61,23 +66,22 @@ def page_automated_pipeline():
         # 否则用户永远无法选择其他输入方式，且下方提示分支成为死代码）
         input_mode = st.radio(
             "选择输入方式",
-            ["单个SMILES", "批量上传CSV", "📦 已导入数据"],
+            ["单个SMILES", "批量上传CSV", IMPORTED_MODE],
             horizontal=True,
             key="pipeline_input_mode"
         )
 
-        if has_batch_data and input_mode != "📦 已导入数据":
+        if has_batch_data and input_mode != IMPORTED_MODE:
             st.info(
                 "检测到当前会话中已有导入的批量分子数据。\n"
                 "请切换到“📦 已导入数据”模式，或继续使用其他输入方式。",
                 icon="ℹ️"
             )
-            if st.button(
+            st.button(
                 "切换到已导入数据",
-                key="pipeline_switch_to_imported_data"
-            ):
-                st.session_state.pipeline_input_mode = "📦 已导入数据"
-                st.rerun()
+                key="pipeline_switch_to_imported_data",
+                on_click=_switch_to_imported,
+            )
 
         smiles_list: list = []
 
@@ -131,8 +135,8 @@ def page_automated_pipeline():
                     help="从数据获取或聚类结果自动填入，可手动编辑",
                     key="pipeline_edited_smiles"
                 )
-                if edited.strip():
-                    smiles_list = [s.strip() for s in edited.splitlines() if s.strip()]
+                # 删除全部文本也属于编辑，不能回退到原来的整批分子。
+                smiles_list = [s.strip() for s in edited.splitlines() if s.strip()]
             else:
                 st.info("💡 请先前往「📦 数据获取」页面获取化合物数据，或在「🧩 分子聚类」页面筛选代表性分子。")
                 st.caption("也可使用「批量上传CSV」模式直接上传本地文件。")
@@ -157,6 +161,11 @@ def page_automated_pipeline():
             enable_similarity = st.checkbox("🔍 相似性搜索", value=False,
                                              help="搜索ChEMBL中结构相似的已知活性化合物")
     
+    # 同页编辑、清空或重新上传后，结果表、详情与导出只能属于当前输入。
+    if has_cached_results and smiles_list != st.session_state.get("pipeline_smiles_list"):
+        clear_pipeline_results(st.session_state)
+        st.info("输入已改变，已清除上次结果。请重新启动流程。")
+
     # ---- 启动按钮 ----
     st.divider()
     can_run = len(smiles_list) > 0
@@ -206,7 +215,7 @@ def page_automated_pipeline():
         # ---- 存储结果（转为字典便于 session_state 序列化） ----
         serializable_results = [r.to_dict() if hasattr(r, 'to_dict') else r for r in results]
         st.session_state['pipeline_results'] = serializable_results
-        st.session_state['pipeline_smiles_list'] = smiles_list
+        st.session_state['pipeline_smiles_list'] = smiles_list.copy()
         # 同步累计预测计数（与分子预测页一致），保证状态栏统计准确
         st.session_state['prediction_count'] = st.session_state.get('prediction_count', 0) + len(results)
         # 触发重绘以显示完整结果（run_clicked 会在重绘后变 False，但结果已持久化）
@@ -278,10 +287,12 @@ def _render_pipeline_results(pipeline: Pipeline):
     
     # 清空结果按钮
     st.divider()
-    if st.button("🔄 清空结果并重新开始", key="clear_pipeline_results"):
-        st.session_state.pop('pipeline_results', None)
-        st.session_state.pop('pipeline_smiles_list', None)
-        st.rerun()
+    st.button(
+        "🔄 清空结果并重新开始",
+        key="clear_pipeline_results",
+        on_click=clear_pipeline_results,
+        args=(st.session_state,),
+    )
 
     # KNIME 导出（results 为 dict 列表：已在存入 session_state 前经 to_dict() 转换）
     if results is not None and len(results) > 0:

@@ -18,6 +18,7 @@ import sys
 sys.path.append(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
+from utils.batch_state import replace_batch
 from utils.cluster_engine import ClusterEngine, ClusteringSummary
 from components.knime_export import knime_export_section
 
@@ -186,6 +187,8 @@ def show_clustering_page():
             summary = engine.cluster(
                 molecules, cutoff=cutoff, ids=mol_ids
             )
+            st.session_state.pop("cluster_score_scores", None)
+            st.session_state.pop("cluster_subset_sent", None)
             st.session_state["cluster_summary"] = summary
             st.session_state["cluster_molecules"] = molecules
             st.session_state["cluster_mol_ids"] = mol_ids
@@ -351,11 +354,8 @@ def show_clustering_page():
                 mime="text/csv",
             )
     with col2:
-        already_sent_to_pipeline = (
-            st.session_state.get("batch_data_source") == "clustering"
-            and st.session_state.get("batch_smiles_list")
-        )
-        if already_sent_to_pipeline:
+        # 同一批输入重新聚类后产生的是新子集，不能用上一次的数据来源判断。
+        if st.session_state.get("cluster_subset_sent"):
             st.success(
                 f"✅ 已发送 {len(st.session_state.batch_smiles_list)} 个代表分子 — "
                 "请切换到「⚙️ 自动化流程」页面"
@@ -368,11 +368,7 @@ def show_clustering_page():
                 smiles_subset = [
                     Chem.MolToSmiles(molecules[i]) for i in idxs
                 ]
-                st.session_state.batch_smiles_list = smiles_subset
-                st.session_state.batch_data_source = "clustering"
-                st.session_state.pipeline_input_mode = "📦 已导入数据"
-                st.session_state.pop("pipeline_results", None)
-                st.session_state.pop("pipeline_smiles_list", None)
+                replace_batch(st.session_state, smiles_subset, "clustering")
                 st.rerun()
 
     # ---- 教学实验室小模型打分（可选：模型来自本会话的教学实验室训练结果）----
