@@ -45,6 +45,7 @@ except Exception:  # pragma: no cover - 取决于环境
     _RDKIT_DRAW_AVAILABLE = False
 
 from utils import teach_lab as tl
+from utils.batch_state import replace_batch
 from components.knime_export import knime_export_section
 
 
@@ -455,13 +456,10 @@ def _render_alternative_sources() -> None:
                                 key="tl_alt_as_pending",
                                 help="把这些分子放进会话数据，供 🧩 分子聚类 / 🧪 分子预测 使用。",
                             ):
-                                smiles_values = [
-                                    s for s in alt_df[smiles_column].astype(str).tolist() if s.strip()
-                                ]
-                                st.session_state.batch_smiles_list = smiles_values
-                                st.session_state.batch_data_source = "教学实验室(CSV 上传)"
-                                # 联动：「⚙️ 自动化流程」页直接切到「已导入数据」模式
-                                st.session_state.pipeline_input_mode = "📦 已导入数据"
+                                smiles_values = alt_df[smiles_column].dropna().astype(str).str.strip()
+                                smiles_values = smiles_values[smiles_values != ""].tolist()
+                                file_type = "CSV" if uploaded.name.lower().endswith(".csv") else "Excel"
+                                replace_batch(st.session_state, smiles_values, f"教学实验室({file_type} 上传)")
                                 st.success(
                                     f"已把 {len(smiles_values)} 个分子放入会话数据，"
                                     "可直接去 🧩 分子聚类 / 🧪 分子预测 使用。"
@@ -517,10 +515,9 @@ def _render_alternative_sources() -> None:
             if isinstance(pubchem_df, pd.DataFrame) and not pubchem_df.empty:
                 st.dataframe(pubchem_df.head(20), width="stretch", height=240)
                 if st.button("📤 送入下游页面（聚类 / 预测）", key="tl_alt_pubchem_send", type="primary"):
-                    st.session_state.batch_smiles_list = pubchem_df["smiles"].astype(str).tolist()
-                    st.session_state.batch_data_source = "教学实验室(PubChem)"
-                    # 联动：「⚙️ 自动化流程」页直接切到「已导入数据」模式
-                    st.session_state.pipeline_input_mode = "📦 已导入数据"
+                    replace_batch(
+                        st.session_state, pubchem_df["smiles"].dropna().astype(str), "教学实验室(PubChem)"
+                    )
                     st.success("已放入会话数据，去 🧩 分子聚类 / 🧪 分子预测 即可使用。")
 
                 # 结构预览 + 结果 CSV 下载 + KNIME 导出
